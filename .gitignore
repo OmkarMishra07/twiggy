@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+*.db
+web/node_modules/
+web/dist/
+eval-results.json
+.DS_Store
+.github/modernize/.runtime/
