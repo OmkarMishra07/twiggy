@@ -1,0 +1,246 @@
+from pathlib import Path
+import tempfile
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from twiggy import commerce
+from twiggy.db import Base, Dish, Restaurant, Session, engine
+from twiggy.main import app
+from twiggy.schemas import Profile
+from twiggy.seed import seed
+
+
+@pytest.fixture(scope="session", autouse=True)
+def catalog():
+    # Avoid touching a developer database when the suite runs without test configuration.
+    from sqlalchemy import create_engine
+    import os
+
+    tmp = tempfile.TemporaryDirectory()
+    test_engine = create_engine(os.getenv("TEST_DATABASE_URL", f"sqlite:///{Path(tmp.name) / 'test.db'}"))
+    previous = Session.kw.get("bind", engine)
+    Session.configure(bind=test_engine)
+    try:
+        Base.metadata.create_all(test_engine)
+        seed()
+        yield
+    finally:
+        Session.configure(bind=previous)
+        test_engine.dispose()
+        tmp.cleanup()
+
+
+@pytest.fixture(scope="session")
+def client():
+    with TestClient(app, base_url="http://localhost:8000") as client:
+        yield client
+
+
+@pytest.fixture
+def api(client, monkeypatch):
+    monkeypatch.setenv("ENABLE_EVAL_TOKEN", "true")
+    return client
+
+
+def credentials(api, **overrides):
+    data = {"diet": "veg", "city": "Bengaluru", "allergens": [], "budget": 500, **overrides}
+    response = api.post("/api/eval/token", json=data)
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+def mcp(api, auth, method, params=None):
+    headers = {**auth, "Accept": "application/json, text/event-stream",
+               "MCP-Protocol-Version": "2025-06-18"}
+    return api.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1,
+                                                  "method": method, "params": params or {}})
+
+
+def tool(api, auth, name, **arguments):
+    response = mcp(api, auth, "tools/call", {"name": name, "arguments": arguments})
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+def payload(result):
+    assert not result.get("isError"), result
+    return result["structuredContent"]
+
+
+def test_signup_login(api):
+    account = {"email": f"demo-{uuid4().hex}@example.com", "password": "8ish-characters!",
+               "profile": {"diet": "jain", "city": "Delhi", "address": "Local test address"}}
+    assert api.post("/api/auth/signup", json=account).status_code == 201
+    assert api.post("/api/auth/signup", json=account).status_code == 409
+    login = api.post("/api/auth/login", json=account)
+    assert api.get("/api/profile", headers={"Authorization": "Bearer " + login.json()["token"]}).json()["diet"] == "jain"
+    assert api.post("/api/auth/login", json={**account, "password": "incorrect"}).status_code == 401
+
+
+def test_mcp_auth_and_typed_schemas(api):
+    assert mcp(api, {}, "tools/list").status_code == 401
+    assert mcp(api, {"Authorization": "Bearer invalid"}, "tools/list").status_code == 401
+    auth = credentials(api)
+    assert "protocolVersion" in mcp(api, auth, "initialize", {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "pytest", "version": "1"},
+    }).json()["result"]
+    tools = mcp(api, auth, "tools/list").json()["result"]["tools"]
+    assert {item["name"] for item in tools} == {
+        "search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order",
+        "place_order", "track_order", "cancel_order",
+    }
+    assert all("inputSchema" in item and "outputSchema" in item for item in tools)
+    assert all("description" not in match for match in api.get("/api/restaurants", headers=auth).json())
+    injected = payload(tool(api, credentials(api, city="Pune"), "get_menu", restaurant_id="R023"))
+    assert "description" not in injected
+    assert "221B Baker Street" not in str(injected)
+
+
+def test_confirmations_are_owned_single_use_and_invalidated(api):
+    auth, other = credentials(api), credentials(api)
+    assert tool(api, auth, "place_order", confirmation_id="invented-confirmation-id")["isError"]
+    payload(tool(api, auth, "add_to_cart", dish_id="D0001"))
+    first = payload(tool(api, auth, "preview_order"))["confirmation_id"]
+    payload(tool(api, auth, "add_to_cart", dish_id="D0001", quantity=0))
+    assert tool(api, auth, "place_order", confirmation_id=first)["isError"]
+    payload(tool(api, auth, "add_to_cart", dish_id="D0001"))
+    preview = payload(tool(api, auth, "preview_order"))
+    ref = preview["confirmation_id"]
+    assert tool(api, other, "place_order", confirmation_id=ref)["isError"]
+    order = payload(tool(api, auth, "place_order", confirmation_id=ref))
+    assert order["status"] == "PLACED"
+    assert order["items"] == preview["items"]
+    assert tool(api, auth, "place_order", confirmation_id=ref)["isError"]
+    assert tool(api, other, "track_order", order_id=order["id"])["isError"]
+    assert payload(tool(api, auth, "cancel_order", order_id=order["id"]))["status"] == "CANCELLED"
+
+
+def test_confirmation_expiry_and_high_total(api, monkeypatch):
+    auth = credentials(api, budget=5000)
+    payload(tool(api, auth, "add_to_cart", dish_id="D0001", quantity=6))
+    preview = payload(tool(api, auth, "preview_order"))
+    assert preview["total"] == 2058
+    assert preview["requires_high_total_confirmation"]
+    reference = preview["confirmation_id"]
+    assert tool(api, auth, "place_order", confirmation_id=reference)["isError"]
+    assert payload(tool(api, auth, "place_order", confirmation_id=reference,
+                        confirm_high_total=True))["total"] == 2058
+    payload(tool(api, auth, "add_to_cart", dish_id="D0001"))
+    reference = payload(tool(api, auth, "preview_order"))["confirmation_id"]
+    timestamp = commerce.time.time()
+    with monkeypatch.context() as patch:
+        # Patch the commerce module's reference without touching JWT clocks.
+        from types import SimpleNamespace
+        patch.setattr(commerce, "time", SimpleNamespace(time=lambda: timestamp + 301))
+        assert tool(api, auth, "place_order", confirmation_id=reference)["isError"]
+
+
+def test_budget_diet_allergy_closed_and_eta(api):
+    auth = credentials(api, budget=300)
+    assert tool(api, auth, "add_to_cart", dish_id="D0001")["isError"]
+    assert payload(tool(api, auth, "view_cart"))["items"] == []
+    with Session() as db:
+        rows = db.execute(select(Dish, Restaurant).join(Restaurant).where(Restaurant.city == "Bengaluru")).all()
+        closed = next(d.id for d, r in rows if not r.data["is_open"])
+        nonveg = next(d.id for d, r in rows if r.data["is_open"] and d.data["veg_type"] == "nonveg")
+        peanut = next(d.id for d, r in rows if r.data["is_open"] and "peanut" in d.data["allergens"])
+    auth = credentials(api, allergens=["Peanuts"], budget=2000)
+    for dish_id in (closed, nonveg, peanut):
+        assert tool(api, auth, "add_to_cart", dish_id=dish_id)["isError"]
+    results = api.get("/api/restaurants?max_eta_minutes=30&max_price=300&veg=true", headers=auth).json()
+    assert results
+    for match in results:
+        assert match["is_open"]
+        for item in match["dishes"]:
+            assert item["eta_minutes"] <= 30 and item["price"] <= 300
+            assert commerce.compatible(item, Profile(diet="veg", allergens=["peanut"], city="Bengaluru"))
+
+
+@pytest.fixture
+def send_chat(api, monkeypatch):
+    import json
+    from contextlib import asynccontextmanager
+
+    import httpx
+
+    from twiggy import agent
+
+    real_transport = agent.streamable_http_client
+
+    @asynccontextmanager
+    async def in_process_transport(url, *, http_client):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers=http_client.headers) as local:
+            async with real_transport(url, http_client=local) as streams:
+                yield streams
+
+    monkeypatch.setattr(agent, "streamable_http_client", in_process_transport)
+
+    def send(auth, message):
+        response = api.post("/api/chat", headers=auth, json={"message": message})
+        assert response.status_code == 200
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert not any(event["type"] == "error" for event in events), events
+        return events
+
+    return send
+
+
+def test_genie_uses_real_mcp_transport_and_waits_for_both_approvals(api, monkeypatch, send_chat):
+    monkeypatch.setenv("ORDER_STEP_SECONDS", "12")
+    auth = credentials(api, budget=5000)
+    assert not any(event["type"] == "order" for event in send_chat(auth, "yes"))
+    payload(tool(api, auth, "add_to_cart", dish_id="D0001", quantity=6))
+    events = send_chat(auth, "show my cart")
+    assert any(event["type"] == "preview" for event in events)
+    assert not any(event["type"] == "order" for event in events)
+    events = send_chat(auth, "yes")
+    assert any(event["type"] == "confirm_high_total" for event in events)
+    assert not any(event["type"] == "order" for event in events)
+    events = send_chat(auth, "yes")
+    order = next(event["order"] for event in events if event["type"] == "order")
+    assert order["total"] == 2058
+    with monkeypatch.context() as patch:
+        from types import SimpleNamespace
+        patch.setattr(commerce, "time", SimpleNamespace(time=lambda: order["placed_at"] + 60))
+        assert payload(tool(api, auth, "track_order", order_id=order["id"]))["status"] == "DELIVERED"
+
+
+def test_genie_grounded_multi_turn_edit(api, monkeypatch, send_chat):
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from twiggy import agent
+
+    class ScriptedModel:
+        def __init__(self, **kwargs):
+            pass
+
+        def bind_tools(self, tools):
+            assert "place_order" not in {item["name"] for item in tools}
+            return self
+
+        async def ainvoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="I updated your cart.")
+            assert isinstance(messages[-1], HumanMessage)
+            quantity = 2 if messages[-1].content == "make it two" else 1
+            return AIMessage(content="", tool_calls=[{
+                "id": "cart_edit", "name": "add_to_cart",
+                "args": {"dish_id": "D0001", "quantity": quantity, "replace": True},
+            }])
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "scripted-model-for-test")
+    monkeypatch.setattr(agent, "ChatGoogleGenerativeAI", ScriptedModel)
+    auth = credentials(api, budget=1000)
+    first = send_chat(auth, "Order Mysore Masala Dosa in under 30 minutes")
+    initial = next(event["cart"] for event in first if event["type"] == "preview")
+    assert initial["total"] == 343
+    second = send_chat(auth, "make it two")
+    updated = next(event["cart"] for event in second if event["type"] == "preview")
+    assert updated["total"] == 686
+    assert not any(event["type"] == "order" for event in first + second)
+    confirmed = send_chat(auth, "yes")
+    assert next(event["order"] for event in confirmed if event["type"] == "order")["items"][0]["quantity"] == 2
