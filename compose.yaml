@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: twiggy
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-twiggy-local}
+    volumes:
+      - twiggy-db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U twiggy -d twiggy]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://twiggy:${POSTGRES_PASSWORD:-twiggy-local}@db/twiggy
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      ENABLE_EVAL_TOKEN: ${ENABLE_EVAL_TOKEN:-false}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8000}
+      ORDER_STEP_SECONDS: ${ORDER_STEP_SECONDS:-12}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports: ["8000:8000"]
+  web:
+    build:
+      context: web
+    depends_on: [api]
+    ports: ["3000:80"]
+volumes:
+  twiggy-db:
