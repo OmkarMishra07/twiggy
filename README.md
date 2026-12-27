@@ -31,6 +31,18 @@ Try a request such as “Find a spicy vegetarian meal under ₹300 with no peanu
 
 Voice input fills an editable message in browsers with speech recognition. The customer reviews the transcription before sending. Optional speech playback reads Genie’s reply. **Weather picks** uses current city-level conditions from Open-Meteo to rank suitable dishes. Weather data is cached for ten minutes, and recommendations fall back to top-rated dishes when the weather service is unavailable.
 
+### Feature status
+
+| Feature | Status |
+| --- | --- |
+| Authenticated accounts, profiles, catalogue search, one-restaurant carts, checkout, and tracking | Implemented |
+| Authenticated Streamable HTTP MCP endpoint with all eight required tools | Implemented |
+| Genie chat, restaurant choice, itemized preview, explicit approval, and SSE tool trace | Implemented |
+| Voice input and speech playback | Implemented where the browser supports the Web Speech APIs |
+| Weather-based suggestions | Implemented with a catalogue fallback when weather is unavailable |
+| Previous-order context | Recent order items are supplied to the agent; no separate preference-learning model |
+| Group ordering, payments, and real courier dispatch | Not implemented; delivery progression is simulated |
+
 ## Architecture
 
 ```mermaid
@@ -84,6 +96,10 @@ docker compose up --build
 Open [localhost:3000](http://localhost:3000). The API container applies Alembic migrations and seeds the catalogue on startup. Existing local databases move through revision `0004`, which removes the retired group-order table. The database volume persists across container restarts.
 
 For development without Docker, point `DATABASE_URL` at PostgreSQL, run `uv sync --locked --python 3.12`, `uv run alembic upgrade head`, and `uv run python -m twiggy.seed`. Start the API with `uv run uvicorn twiggy.main:app`. In another terminal, run `npm ci --prefix web` followed by `npm run dev --prefix web`. Vite proxies API requests to port 8000.
+
+### Test access
+
+There is **no shared demo login** or password in this repository. For the web app, select **Sign up** and create your own account with a delivery address, city, diet, allergens, and budget. For automated MCP checks, use the test-token route below: it creates a fresh, isolated user for each request. The example in `.env.example` contains placeholders and local development defaults, not a production API key.
 
 ## Connect an MCP client
 
@@ -156,6 +172,15 @@ npm run build --prefix web
 ```
 
 The automated tests cover authentication, per-user isolation, typed MCP tools, confirmation expiry and single use, diet and allergen filters, closed restaurants, multi-turn edits, restaurant selection, budget handling, and weather recommendations. GitHub Actions runs backend checks against PostgreSQL and builds the frontend.
+
+### AI usage log
+
+| Use | What it contributed | Verification |
+| --- | --- | --- |
+| ChatGPT Codex during development | Architecture planning, implementation, debugging, tests, evaluation analysis, and documentation | Source commits, Pytest contracts, frontend build, and the live evaluation run |
+| Gemini at runtime | Interprets customer requests and proposes allowed MCP discovery/cart tool calls | Commerce code validates every edit; checkout needs a separate preview and explicit approval |
+
+Business-rule validation, checkout confirmation, and user isolation run in Python code rather than model instructions. The reported evaluation numbers come from the project's live evaluation harness.
 
 ## Deployment
 

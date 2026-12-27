@@ -18,6 +18,41 @@ Read [main.py](twiggy/main.py), [mcp_server.py](twiggy/mcp_server.py), [commerce
 
 Pydantic validates boundaries and builds the recursive JSON schemas FastMCP advertises. SQLAlchemy creates and manages transactions. Alembic owns the schema history. Dataset restaurant and dish IDs stay stable. Restaurant descriptions stay in the imported catalog for fidelity and are excluded from the response schemas before Gemini sees the data.
 
+## Data model
+
+```mermaid
+erDiagram
+    USER ||--o{ ORDER : places
+    RESTAURANT ||--o{ DISH : offers
+    USER {
+        string id PK
+        string email UK
+        string password
+        json profile
+        json cart
+        int revision
+        json checkout
+        json chat
+    }
+    RESTAURANT {
+        string id PK
+        string city
+        json data
+    }
+    DISH {
+        string id PK
+        string restaurant_id FK
+        json data
+    }
+    ORDER {
+        string id PK
+        string user_id FK
+        json data
+    }
+```
+
+The `password` column stores an Argon2 hash. The profile holds address, city, diet, allergens, budget, and optional coordinates. The user's cart maps dish IDs to quantities. `checkout` stores the confirmation ID, cart revision, expiry, and itemized snapshot. Orders hold the checkout snapshot and placement timestamp. Restaurant and dish records preserve supplied dataset IDs and fields. Cart dish references are validated in commerce code; the cart is not a separate relational table.
+
 ## Checkout and isolation
 
 Each bearer token identifies one account. Cart state lives on that account. Order queries include the account ID in their predicate. Authenticated routes derive user identity from the signed token. Argon2 handles password hashing and PyJWT verifies expiry, issuer and audience.
@@ -35,6 +70,18 @@ The browse path performs a city and open-status filter, checks dish compatibilit
 ## Streaming and simulation
 
 Chat emits SSE frames for tool start, completion or failure, cart state, previews, and the final reply. The browser reads the stream using fetch so it can send its authorization header. Order tracking uses a separate authenticated SSE endpoint and shows each status as it advances. Simulator state is derived deterministically from timestamps, so it survives server restarts without a background queue. Cancellation records a terminal status before the simulator reaches dispatch.
+
+## Trade-offs and limits
+
+| Choice | Reason and consequence |
+| --- | --- |
+| JSON catalogue fields and cart on the user row | Preserves the supplied dataset and makes cart revision and checkout updates atomic. Relational columns and indexes would be better for a much larger catalogue. |
+| One restaurant per cart | Keeps a single checkout and delivery estimate coherent. Customers choose whether to replace an existing cart when switching restaurants. |
+| Rule checks in commerce code | REST, MCP, and Genie share one enforcement point. Gemini cannot bypass diet, allergen, budget, or confirmation checks. |
+| Time-based delivery simulator | Demonstrates tracking without a courier service or background worker. It does not represent real dispatch or payment. |
+| Browser Web Speech APIs | Provides voice input and playback without storing audio. Availability varies by browser. |
+| Weather service with a fallback | Adds city-level recommendations while keeping ordering usable when Open-Meteo is unavailable. |
+| Evaluation-token route enabled on the live demo | Lets graders create isolated users without shared credentials. In a production service this route should be disabled or protected separately. |
 
 ## Walkthrough checks
 
