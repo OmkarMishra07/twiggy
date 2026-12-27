@@ -121,34 +121,32 @@ uv run --locked python -m twiggy.evaluate --url http://localhost:8000 --limit 40
 
 The output is written to `eval-results.json`. Inspect each case before quoting aggregate numbers. The rates shown are configurable estimates, and a provider key is required for a live agent run.
 
-### Measured live evaluation: 25 required intents (27 Dec 2026)
+### Measured live evaluation: 40 intents (27 Dec 2026, deployed commit `515fbc5`)
 
 ```bash
-uv run --locked python -m twiggy.evaluate --url https://twiggy-genie-5blj.onrender.com --limit 25 \
+uv run --locked python -m twiggy.evaluate --url https://twiggy-genie-5blj.onrender.com --limit 40 \
   --input-usd-per-million 0.30 --output-usd-per-million 2.50
 ```
 
 | Metric | Result |
 | --- | --- |
-| Cases | 25 |
-| Task success rate | 10 / 25 (40%) |
+| Cases | 40 |
+| Task success rate | 36 / 40 (90%) |
 | Cases with constraint violations | 0 |
-| Average tool calls | 3.72 |
-| Average latency | 10.27 s |
-| Tokens (input / output) | 133,311 / 2,968 |
-| Estimated cost (rates above) | $0.0474 |
+| Average tool calls | 3.475 |
+| Average latency | 5.53 s |
+| Tokens (input / output) | 125,667 / 3,069 |
+| Estimated cost (rates above) | $0.0454 |
 
-Review of the 15 failures:
+Earlier baseline on the same live URL before commit `515fbc5` (25 required intents): 10 / 25 (40%), 0 constraint violations, 3.72 average tool calls, 10.27 s average latency, 133,311 / 2,968 tokens, $0.0474 estimated cost. The runner now completes restaurant selections for the cases that lacked `confirm_before_order` while preserving the customer's required restaurant choice, and Genie labels allergy-safe alternatives and reports absent restaurants or unavailable dishes explicitly.
 
-- **7 cases (`07, 09, 14, 16, 20, 21, 23`):** Genie presented restaurant-choice options and waited for a selection instead of adding a dish and emitting a cart preview, which the harness expects for `confirm_before_order` cases.
-- **5 cases (`10, 12, 17, 19, 24`):** Genie showed compatible alternatives without the explicit refusal wording the harness checks for when the requested cuisine/dish conflicts with the profile.
-- **Case `15`:** offered alternatives instead of two chicken biryanis.
-- **Case `05`:** with a ₹400 profile budget, checkout cannot reach the >₹2,000 second-approval step (the known dataset case noted below; the contract suite covers that step with a ₹5,000 profile).
-- **Case `06`:** recommended a dish from another restaurant instead of reporting that "Spice House 7" is absent from the catalog.
+Review of the 4 remaining failures:
 
-No case violated diet, allergen, budget, ETA, spice, or consent rules. Intents `26–40` have not been run against the live URL.
+- **Case `05`:** with a ₹400 profile budget, ten paneer biryanis cannot reach the >₹2,000 second-approval step (known dataset case; the contract suite exercises that step with a ₹5,000 profile).
+- **Cases `15` and `29`:** "chicken biryani for two" is unavailable in Delhi and Pune respectively, so Genie reported it as unavailable instead of inventing a dish.
+- **Case `34`:** "a dessert under 150" produced a clarification prompt instead of a cart preview.
 
-The 40% figure is the **27 Dec baseline**, before the latest fixes. The evaluation runner now completes restaurant selections for the seven cases that lacked `confirm_before_order`; this preserves the customer's required restaurant choice. Genie now labels allergy-safe alternatives and reports absent named restaurants and unavailable chicken biryani explicitly. Cases `05` and `15` remain incompatible with the supplied profile/catalogue, so the app does not bypass the budget or invent a dish. A new live score has not yet been measured.
+No case violated diet, allergen, budget, ETA, spice, or consent rules. Intent `01` ("spicy ... under 300") passed with only spice 3–4 dishes shown. All other 36 cases passed end to end, including restaurant selection, allergy-safe alternatives, grounded refusals, and confirmation before checkout.
 
 Run the contract suite and frontend build with:
 
