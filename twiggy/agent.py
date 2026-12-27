@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from twiggy import commerce
+from twiggy import commerce, weather
 from twiggy.db import Session
 from twiggy.schemas import allergen
 
@@ -134,6 +134,29 @@ async def assist(state):
         except commerce.CommerceError as exc:
             save_turn(state, str(exc), pending=None, limits=limits)
         return
+    if re.search(r"\b(weather|mausam)\b", text, re.I):
+        city = profile["city"]
+        writer({"type": "tool", "name": "weather", "phase": "start"})
+        conditions = await weather.current(city)
+        writer({"type": "tool", "name": "weather", "phase": "done" if conditions else "error"})
+        summary, keywords = weather.preference(city, conditions)
+        context_weather = {"conditions": summary, "preferred_dish_terms": keywords}
+        if conditions:
+            writer({"type": "weather_source"})
+        if re.fullmatch(r"(?:suggest food for today[’']s weather|weather picks)[.!? ]*", text, re.I):
+            filters = {"limit": 20, **limits}
+            if "max_total" in filters:
+                filters["max_price"] = filters.pop("max_total")
+            matches = await call(client, "search_restaurants", filters)
+            picks = weather.recommendations(matches, keywords)
+            answer = summary + "\n\n" + "\n".join(picks) + "\n\nWhich would you like?"
+            if not picks:
+                answer = "I couldn’t find an open restaurant matching your preferences and limits."
+            save_turn(state, answer, pending=None, limits=limits)
+            return
+    else:
+        context_weather = None
+
     if not (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")):
         save_turn(state, "Genie needs a Gemini API key to interpret new requests.", pending=None, limits=limits)
         return
@@ -147,6 +170,8 @@ async def assist(state):
     memory = [{"name": line.name, "quantity": line.quantity} for line in latest.items] if latest else []
     context = {"diet": profile["diet"], "allergens": profile["allergens"], "city": profile["city"],
                "budget": profile["budget"], "limits": limits, "recent_order_items": memory}
+    if context_weather:
+        context["weather"] = context_weather
     messages = [SystemMessage(content=SYSTEM + "\nAccount data: " + json.dumps(context, ensure_ascii=False))]
     for prompt, reply in state["chat"].get("history", []):
         messages.extend((HumanMessage(content=prompt), AIMessage(content=reply)))

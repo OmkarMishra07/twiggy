@@ -57,3 +57,6 @@ label input, label select { padding: .6rem .75rem; width: 100%; min-width: 0; bo
 }
 
 .order-progress { max-width: 25rem; margin: 1rem 0; }
+.voice-tools { display: flex; flex-wrap: wrap; gap: .4rem; padding: .5rem .75rem; }
+.voice-tools button { border: 1px solid #d8dace; border-radius: 1rem; padding: .35rem .65rem; font-size: .8rem; }
+.voice-tools button[aria-pressed=true] { background: #304c35; color: white; }

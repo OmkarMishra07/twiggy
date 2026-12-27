@@ -244,3 +244,22 @@ def test_genie_grounded_multi_turn_edit(api, monkeypatch, send_chat):
     assert not any(event["type"] == "order" for event in first + second)
     confirmed = send_chat(auth, "yes")
     assert next(event["order"] for event in confirmed if event["type"] == "order")["items"][0]["quantity"] == 2
+
+
+@pytest.mark.parametrize("temperature,rain,expected", [(34, 0, "Hot outside"), (18, 0, "Cool outside"),
+                                                       (27, 1, "Wet weather"), (None, 0, "unavailable")])
+def test_weather_picks(api, send_chat, monkeypatch, temperature, rain, expected):
+    from twiggy import weather
+
+    async def current(city):
+        assert city == "Bengaluru"
+        if temperature is not None:
+            return weather.Conditions(temperature_2m=temperature, precipitation=rain, weather_code=0)
+
+    monkeypatch.setattr(weather, "current", current)
+    auth = credentials(api, allergens=["peanut"], budget=300)
+    events = send_chat(auth, "Suggest food for today’s weather")
+    answer = next(event["text"] for event in events if event["type"] == "reply")
+    assert expected in answer and "₹" in answer
+    assert any(event["type"] == "weather_source" for event in events) == (temperature is not None)
+    assert payload(tool(api, auth, "view_cart"))["items"] == []

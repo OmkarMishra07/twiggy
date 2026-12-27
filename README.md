@@ -34,6 +34,12 @@ uv run --env-file .env uvicorn twiggy.main:app
 
 In a second terminal, run `npm ci --prefix web` and `npm run dev --prefix web`. Vite proxies the API to port 8000. The browser asks for a delivery address and accepts optional coordinates. ETA uses the supplied coordinates or the city center when the coordinates are absent.
 
+## Voice ordering and weather picks
+
+Open Genie on localhost or HTTPS in a browser with speech recognition. Choose **Dictate**, allow microphone access, and say “Order a masala dosa under 400 rupees”. Review the transcript and press **Send**. Turn **Read aloud** on to hear new replies. To approve a preview, dictate “yes” and send it, or use the cart confirmation button. The browser handles microphone recognition and may use an online speech service. Unsupported speech controls are hidden.
+
+Choose **Weather picks** or send “weather picks” to see up to three dishes with prices and delivery estimates. Genie uses city-center coordinates and caches current conditions for ten minutes. It ranks compatible menu items by weather fit, rating, time and price. If weather is unavailable, it falls back to top-rated dishes. Suggestions leave the cart untouched. [Weather data by Open-Meteo](https://open-meteo.com/)
+
 ## Connect an MCP client
 
 With `ENABLE_EVAL_TOKEN=true`, this provisions a fresh account and returns a bearer token valid for 12 hours.
@@ -74,7 +80,7 @@ The example uses Gemini 3.5 Flash-Lite's standard paid rates. Adjust `--input-us
 
 | Verification | Result |
 | --- | --- |
-| Pytest contract suite | 7 passed on SQLite. Six were also run on PostgreSQL 18. |
+| Pytest contract suite | 11 passed on SQLite, including four weather scenarios. |
 | Alembic migration and official catalog seed on PostgreSQL 18 | Passed |
 | MCP Inspector over Streamable HTTP | Authenticated, discovered all 8 tools, and read 18 compatible dishes from R001 |
 | Real Python MCP SDK inside a Genie checkout test | Both high-total approval turns passed |

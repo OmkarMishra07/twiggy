@@ -1,3 +1,4 @@
+import { useVoice } from './Voice'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -9,7 +10,7 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
 const stages = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
 const suggestions = ['Find a spicy vegetarian meal under ₹300', 'Find Jain food nearby', 'Something mild in under 30 minutes']
 const toolLabels: Record<string, string> = {
-  search_restaurants: 'Searching restaurants', get_menu: 'Reading menu',
+  weather: 'Checking local weather', search_restaurants: 'Searching restaurants', get_menu: 'Reading menu',
   add_to_cart: 'Updating cart', view_cart: 'Checking cart',
   preview_order: 'Preparing checkout', place_order: 'Placing order', track_order: 'Tracking order',
 }
@@ -17,14 +18,14 @@ const toolLabels: Record<string, string> = {
 type Profile = { city: string; diet: string; address: string; allergens: string[]; budget: number; lat?: number; lng?: number }
 type Cart = { items: { id: string; name: string; quantity: number; price: number }[]; total: number; eta_minutes: number; budget: number }
 type Order = Cart & { id: string; status: string }
-type Message = { role: 'user' | 'genie'; text: string }
+type Message = { weather?: boolean; role: 'user' | 'genie'; text: string }
 type Trace = { name: string; phase: 'start' | 'done' | 'error' }
 type Event =
   | { type: 'reply' | 'error'; text: string }
   | { type: 'cart' | 'preview'; cart: Cart }
   | { type: 'tool'; name: string; phase: Trace['phase'] }
   | { type: 'order'; order: Order }
-  | { type: 'confirm_high_total' }
+  | { type: 'confirm_high_total' | 'weather_source' }
 
 async function api(path: string, token = '', init: RequestInit = {}) {
   const response = await fetch('/api' + path, {
@@ -138,6 +139,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState<'none' | 'ready' | 'high-total'>('none')
+  const voice = useVoice()
   const bottom = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -162,7 +164,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [messages, tools, order?.status])
 
   async function send(text: string) {
-    if (busy || !text.trim()) return
+    if (busy || voice.listening || !text.trim()) return
     setDraft('')
     setBusy(true)
     setError('')
@@ -171,8 +173,13 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
     setMessages(previous => [...previous, { role: 'user', text }])
     try {
       const response = await api('/chat', token, { method: 'POST', body: JSON.stringify({ message: text }) })
+      let weather = false
       await readEvents(response, event => {
-        if (event.type === 'reply') setMessages(previous => [...previous, { role: 'genie', text: event.text }])
+        if (event.type === 'weather_source') weather = true
+        if (event.type === 'reply') {
+          setMessages(previous => [...previous, { role: 'genie', text: event.text, weather }])
+          voice.readReply(event.text)
+        }
         if (event.type === 'error') setError(event.text)
         if (event.type === 'cart' || event.type === 'preview') setCart(event.cart)
         if (event.type === 'preview') setPreview('ready')
@@ -230,6 +237,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
           </div>}
           {messages.map((message, index) => <article key={index} className={'message ' + message.role}>
             <span>{message.role === 'genie' ? 'Genie' : 'You'}</span><p>{message.text}</p>
+            {message.weather && <a className="text-xs underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather by Open-Meteo</a>}
           </article>)}
           {tools.length > 0 && <details className="trace" open={busy || undefined}>
             <summary>Tool activity · {tools.length}</summary>
@@ -244,9 +252,20 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
         </section>}
           <div ref={bottom} />
         </div>
+        <div className="voice-tools">
+          <button type="button" disabled={busy || voice.listening || editing} onClick={() => send("Suggest food for today’s weather")}>Weather picks</button>
+          {voice.canListen && <button type="button" disabled={busy || editing} aria-pressed={voice.listening}
+            onClick={() => voice.listen(text => setDraft(previous => [previous, text].filter(Boolean).join(' ').slice(0, 3000)))}>
+            {voice.listening ? 'Listening… Cancel' : 'Dictate'}
+          </button>}
+          {voice.canSpeak && <button type="button" aria-pressed={voice.spoken} onClick={voice.toggleSpeech}>
+            Read aloud {voice.spoken ? 'on' : 'off'}
+          </button>}
+        </div>
+        {voice.notice && <p role="status" className="px-4 text-sm">{voice.notice}</p>}
         <form className="composer" onSubmit={event => { event.preventDefault(); send(draft) }}>
           <input aria-label="Message Genie" placeholder="Message Genie" value={draft} maxLength={3000} onChange={event => setDraft(event.target.value)} />
-          <button className="primary" disabled={busy || !draft.trim()}>{busy ? 'Working…' : 'Send ↑'}</button>
+          <button className="primary" disabled={busy || voice.listening || !draft.trim()}>{busy ? 'Working…' : 'Send ↑'}</button>
         </form>
       </section>
       <aside className="sidebar">
@@ -256,7 +275,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
             <ul className="cart-items">{cart.items.map(item => <li key={item.id}><span>{item.quantity} × {item.name}</span><span>{currency.format(item.quantity * item.price)}</span></li>)}</ul>
             <div className="total"><span>Total</span><strong>{currency.format(cart.total)}</strong></div>
             <p className="muted">Estimated delivery · {cart.eta_minutes} min</p>
-            <button className="primary w-full" disabled={busy} onClick={() => send(preview === 'none' ? 'Show my cart' : 'Yes')}>{preview === 'none' ? 'Preview order' : preview === 'ready' ? 'Confirm order' : 'Confirm high total'}</button>
+            <button className="primary w-full" disabled={busy || voice.listening} onClick={() => send(preview === 'none' ? 'Show my cart' : 'Yes')}>{preview === 'none' ? 'Preview order' : preview === 'ready' ? 'Confirm order' : 'Confirm high total'}</button>
           </> : <p className="muted">Your cart is empty.</p>}
         </section>
 
