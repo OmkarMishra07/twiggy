@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+:root { font-family: system-ui, sans-serif; color: #253126; background: #f7f5ef; }
+body { margin: 0; min-width: 320px; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .55; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #345938; outline-offset: 4px; }
+h1, h2, p { margin: 0; }
+h1 { font-family: Georgia, serif; font-weight: 400; letter-spacing: -.07em; line-height: .95; font-size: clamp(3.2rem, 7vw, 6.1rem); }
+h2 { font-family: Georgia, serif; font-size: 1.55rem; }
+.brand { display: flex; align-items: center; gap: .55rem; font-weight: 750; font-size: 1.2rem; }
+.mark { display: grid; place-items: center; width: 2rem; height: 2rem; line-height: 1; border-radius: .55rem; background: #ebaa54; color: #252d25; }
+.product { border-left: 1px solid #cfcfc0; margin-left: .3rem; padding-left: .75rem; font-weight: 500; }
+.primary, .secondary, .signout { padding: .65rem 1rem; border-radius: .65rem; font-size: .9rem; font-weight: 650; }
+.primary { background: #304c35; color: white; }
+.primary:hover:enabled { background: #203923; }
+.secondary { border: 1px solid #d6dbcd; background: #fffdf7; }
+.signout:hover, .secondary:hover:enabled { background: #eceee3; }
+.auth-shell { min-height: 100dvh; display: grid; grid-template-columns: 1.1fr 1fr; }
+.auth-intro { background: #283d2b; color: #fff9e8; display: grid; align-content: center; gap: 2rem; padding: clamp(2rem, 7vw, 7rem); }
+.auth-intro p { max-width: 30ch; color: #dedfcf; line-height: 1.6; }
+.auth-form, .profile-form { display: grid; align-content: center; width: min(100%, 33rem); margin: auto; gap: .85rem; padding: 2rem clamp(1rem, 5vw, 4rem); }
+label { font-size: .82rem; font-weight: 650; display: grid; gap: .28rem; }
+label input, label select { padding: .6rem .75rem; width: 100%; min-width: 0; border: 1px solid #d8dace; border-radius: .55rem; background: #fffdf7; font-weight: 400; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: .4rem; padding: .9rem clamp(1rem, 4vw, 4rem); border-bottom: 1px solid #deded1; }
+.workspace { max-width: 91rem; margin: 0 auto; padding: clamp(.8rem, 3vw, 2.5rem); display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 23rem); gap: 1.2rem; }
+.chat, .panel { background: #fffdf7; border: 1px solid #e0e0d2; border-radius: 1rem; }
+.chat { display: flex; flex-direction: column; min-height: 45rem; height: calc(100dvh - 8rem); }
+.transcript { flex: 1; overflow: auto; padding: clamp(1rem, 4vw, 3.5rem); }
+.welcome { display: grid; align-content: center; gap: 1.1rem; min-height: 100%; }
+.welcome-mark { color: #aa551e; font-size: 2.2rem; }
+.welcome p, .muted { color: #62695a; line-height: 1.5; }
+.suggestions { display: flex; align-items: flex-start; flex-direction: column; gap: .5rem; }
+.suggestions button { padding: .55rem .8rem; border: 1px solid #e1e2d7; border-radius: 100px; text-align: left; font-size: .85rem; }
+.suggestions button:hover { background: #f0f1e7; }
+.suggestions span { color: #845324; margin-left: .35rem; }
+.message { width: fit-content; max-width: min(100%, 33rem); margin-bottom: 1rem; padding: .8rem 1.05rem; border-radius: .95rem; background: #f0f2e9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message.user { margin-left: auto; background: #f4e8d0; }
+.message span { display: block; font-weight: 750; font-size: .74rem; margin-bottom: .25rem; }
+.composer { display: flex; gap: .6rem; padding: .75rem; border-top: 1px solid #e1e1d6; }
+.composer input { flex: 1; min-width: 0; padding: .5rem; }
+.trace { font-size: .82rem; color: #5b6555; padding: .65rem 0; }
+.trace ul { margin-top: .35rem; max-width: 22rem; }
+.trace li, .cart-items li, .total { display: flex; justify-content: space-between; gap: .5rem; padding: .3rem 0; }
+.sidebar { display: grid; align-content: start; gap: 1rem; }
+.panel { padding: 1.15rem; display: grid; gap: .7rem; }
+.cart-items { font-size: .9rem; }
+.total { border-top: 1px solid #deded1; padding-top: .65rem; }
+.steps li { border-left: 2px solid #deded1; padding: .27rem .5rem; color: #62695a; text-transform: capitalize; }
+.steps .reached { border-color: #345938; color: #304c35; font-weight: 750; }
+.error { font-size: .9rem; color: #91351e; padding: .4rem 0; }
+@media (max-width: 760px) {
+  .auth-shell, .workspace { grid-template-columns: 1fr; }
+  .auth-intro { padding-block: 2rem; }
+  .chat { min-height: 30rem; height: 70dvh; }
+  .topbar { padding-inline: .7rem; }
+}
+
+.order-progress { max-width: 25rem; margin: 1rem 0; }
