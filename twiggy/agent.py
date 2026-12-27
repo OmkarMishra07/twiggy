@@ -31,6 +31,8 @@ BUDGET = re.compile(
     re.I,
 )
 ETA = re.compile(r"(?:within|under|in)\s*(\d+)\s*(?:minutes?|mins?)\b", re.I)
+SPICY = re.compile(r"\b(?:spicy|hot|spice\s+level\s*([3-5]))\b", re.I)
+EXTRA_SPICY = re.compile(r"\b(?:very|extra|super|really)\s+(?:spicy|hot)\b", re.I)
 ALLERGEN_NAMES = r"peanuts?|groundnuts?|dairy|milk|egg(?:s)?|gluten|wheat|soy(?:bean)?|tree[ _-]nuts?|shellfish|prawns?|shrimp"
 EXCLUSION = re.compile(
     rf"\b(?:without|no|allergic to)\s+({ALLERGEN_NAMES})(?=\b)"
@@ -107,6 +109,10 @@ def present_options(state, matches, limits, summary, edit=None):
             if dish["eta_minutes"] > limits.get("max_eta_minutes", 300):
                 continue
             if set(dish["allergens"]).intersection(limits.get("exclude_allergens", [])):
+                continue
+            if dish["spice_level"] < limits.get("min_spice", 1):
+                continue
+            if dish["spice_level"] > limits.get("max_spice", 5):
                 continue
             if dish["id"] in choices:
                 continue
@@ -203,6 +209,9 @@ async def restaurant_choice(state, arguments, limits, budget):
     for key in ("max_eta_minutes", "exclude_allergens"):
         if key in arguments:
             filters[key] = arguments[key]
+    for key in ("min_spice", "max_spice"):
+        if key in limits:
+            filters[key] = limits[key]
     matches = await call(state["client"], "search_restaurants", filters)
     for match in matches:
         match["dishes"] = [item for item in match["dishes"] if item["name"].split(" (")[0] == base]
@@ -336,6 +345,9 @@ async def assist(state):
         limits["max_total"] = max(1, min(int(budget[1].replace(",", "")), 100_000))
     if eta:
         limits["max_eta_minutes"] = max(1, min(int(eta[1]), 300))
+    spicy = SPICY.search(text)
+    if spicy:
+        limits["min_spice"] = 4 if EXTRA_SPICY.search(text) else max(3, int(spicy[1] or 3))
     exclusions = limits.get("exclude_allergens", [])
     exclusions = sorted(
         set(exclusions)
@@ -471,6 +483,10 @@ async def assist(state):
                 if name == "search_restaurants":
                     clamp(arguments, "max_price", limits.get("max_total"))
                     clamp(arguments, "max_eta_minutes", limits.get("max_eta_minutes"))
+                    if "min_spice" in limits:
+                        arguments["min_spice"] = max(arguments.get("min_spice") or 1, limits["min_spice"])
+                    if "max_spice" in limits:
+                        clamp(arguments, "max_spice", limits["max_spice"])
                 if name in {"search_restaurants", "add_to_cart"} and exclusions:
                     arguments["exclude_allergens"] = sorted(
                         set(arguments.get("exclude_allergens") or []) | set(exclusions)

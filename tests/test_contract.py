@@ -349,3 +349,36 @@ def test_batch_over_budget_is_atomic(api, send_chat):
     assert any("budget" in event.get("text", "") for event in events)
     assert not payload(tool(api, auth, "view_cart"))["items"]
     assert any(event["type"] == "preview" for event in send_chat(auth, "Choose D0008"))
+
+
+def test_spicy_request_filters_mild_dishes(api, monkeypatch, send_chat):
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from twiggy import agent
+
+    class ScriptedModel:
+        def __init__(self, **kwargs):
+            pass
+
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="Here are spicy options.")
+            return AIMessage(content="", tool_calls=[{
+                "id": "spicy_search", "name": "search_restaurants",
+                "args": {"max_price": 300, "min_spice": 1, "veg": True, "limit": 20},
+            }])
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "scripted-model-for-test")
+    monkeypatch.setattr(agent, "ChatGoogleGenerativeAI", ScriptedModel)
+    auth = credentials(api, budget=500)
+    for prompt, floor in (("Find a spicy vegetarian meal under ₹300", 3),
+                          ("Find a very spicy vegetarian meal under ₹300", 4)):
+        events = send_chat(auth, prompt)
+        options = next(event["restaurants"] for event in events if event["type"] == "options")
+        dishes = [dish for group in options for dish in group["dishes"]]
+        assert dishes and all(dish["spice_level"] >= floor for dish in dishes)
+        assert all(dish["price"] <= 300 for dish in dishes)
+        assert not payload(tool(api, auth, "view_cart"))["items"]
