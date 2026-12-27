@@ -1,3 +1,5 @@
+import type { Options } from './FoodOptions'
+import { ChatMessage, type Cart, type Order, type Message } from './ChatMessage'
 import { useVoice } from './Voice'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -16,16 +18,14 @@ const toolLabels: Record<string, string> = {
 }
 
 type Profile = { city: string; diet: string; address: string; allergens: string[]; budget: number; lat?: number; lng?: number }
-type Cart = { items: { id: string; name: string; quantity: number; price: number }[]; total: number; eta_minutes: number; budget: number }
-type Order = Cart & { id: string; status: string }
-type Message = { weather?: boolean; role: 'user' | 'genie'; text: string }
 type Trace = { name: string; phase: 'start' | 'done' | 'error' }
 type Event =
+  | ({ type: 'options' } & Options)
   | { type: 'reply' | 'error'; text: string }
   | { type: 'cart' | 'preview'; cart: Cart }
   | { type: 'tool'; name: string; phase: Trace['phase'] }
   | { type: 'order'; order: Order }
-  | { type: 'confirm_high_total' | 'weather_source' }
+  | { type: 'confirm_high_total' | 'weather_source' | 'switch_cart' }
 
 async function api(path: string, token = '', init: RequestInit = {}) {
   const response = await fetch('/api' + path, {
@@ -138,6 +138,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [switchCart, setSwitchCart] = useState(false)
   const [preview, setPreview] = useState<'none' | 'ready' | 'high-total'>('none')
   const voice = useVoice()
   const bottom = useRef<HTMLDivElement>(null)
@@ -163,28 +164,40 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [messages, tools, order?.status])
 
-  async function send(text: string) {
+  async function send(text: string, label = text) {
     if (busy || voice.listening || !text.trim()) return
+    setSwitchCart(false)
     setDraft('')
     setBusy(true)
     setError('')
     setPreview('none')
     setTools([])
-    setMessages(previous => [...previous, { role: 'user', text }])
+    setMessages(previous => [...previous, { role: 'user', text: label }])
     try {
       const response = await api('/chat', token, { method: 'POST', body: JSON.stringify({ message: text }) })
+      let options: Options | undefined
       let weather = false
+      let receipt: Cart | Order | undefined
       await readEvents(response, event => {
+        if (event.type === 'switch_cart') setSwitchCart(true)
+        if (event.type === 'options') options = event
         if (event.type === 'weather_source') weather = true
         if (event.type === 'reply') {
-          setMessages(previous => [...previous, { role: 'genie', text: event.text, weather }])
-          voice.readReply(event.text)
+          const reply: Message = { role: 'genie', text: event.text, weather, receipt, options }
+          setMessages(previous => [...previous, reply])
+          voice.readReply(event.text.replace(/\*\*/g, ''))
         }
         if (event.type === 'error') setError(event.text)
         if (event.type === 'cart' || event.type === 'preview') setCart(event.cart)
-        if (event.type === 'preview') setPreview('ready')
+        if (event.type === 'preview') {
+          receipt = event.cart
+          setPreview('ready')
+        }
         if (event.type === 'confirm_high_total') setPreview('high-total')
-        if (event.type === 'order') setOrder(event.order)
+        if (event.type === 'order') {
+          receipt = event.order
+          setOrder(event.order)
+        }
         if (event.type === 'tool') {
           setTools(previous => {
             if (event.phase === 'start') return [...previous, event]
@@ -200,6 +213,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
     }
   }
 
+  const activeOptions = messages.findLastIndex(message => message.options || message.receipt)
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     try {
@@ -208,6 +222,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
       setCart(await (await api('/cart', token)).json())
       setEditing(false)
       setPreview('none')
+      setSwitchCart(false)
       setMessages([])
       setTools([])
     } catch (err) { setError((err as Error).message) }
@@ -235,10 +250,13 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
             <p>Tell me what you’d like, when you need it, and what you want to spend.</p>
             <div className="suggestions">{suggestions.map(text => <button key={text} onClick={() => send(text)}>{text} <span aria-hidden="true">↗</span></button>)}</div>
           </div>}
-          {messages.map((message, index) => <article key={index} className={'message ' + message.role}>
-            <span>{message.role === 'genie' ? 'Genie' : 'You'}</span><p>{message.text}</p>
-            {message.weather && <a className="text-xs underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather by Open-Meteo</a>}
-          </article>)}
+          {messages.map((message, index) => <ChatMessage key={index} message={message}
+            choose={index === activeOptions && !switchCart && !busy && !voice.listening && !editing
+              ? (id, label) => send(id.startsWith('R') ? 'Menu ' + id : 'Choose ' + id, label) : undefined} />)}
+          {switchCart && <div className="selection-actions">
+            <button className="secondary" disabled={busy || voice.listening} onClick={() => send('Keep current cart')}>Keep current cart</button>
+            <button className="primary" disabled={busy || voice.listening} onClick={() => send('Replace cart')}>Replace cart</button>
+          </div>}
           {tools.length > 0 && <details className="trace" open={busy || undefined}>
             <summary>Tool activity · {tools.length}</summary>
             <ul>{tools.map((trace, index) => <li key={index}>{toolLabels[trace.name] ?? trace.name}<span>{trace.phase === 'start' ? 'Running' : trace.phase === 'error' ? 'Blocked' : 'Done'}</span></li>)}</ul>
@@ -272,6 +290,7 @@ function Genie({ token, onLogout }: { token: string; onLogout: () => void }) {
         <section className="panel">
           <h2>Your cart</h2>
           {cart?.items.length ? <>
+            <strong>{cart.items[0]?.restaurant_name}</strong>
             <ul className="cart-items">{cart.items.map(item => <li key={item.id}><span>{item.quantity} × {item.name}</span><span>{currency.format(item.quantity * item.price)}</span></li>)}</ul>
             <div className="total"><span>Total</span><strong>{currency.format(cart.total)}</strong></div>
             <p className="muted">Estimated delivery · {cart.eta_minutes} min</p>
