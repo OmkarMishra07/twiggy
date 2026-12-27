@@ -148,6 +148,8 @@ Review of the 15 failures:
 
 No case violated diet, allergen, budget, ETA, spice, or consent rules. Intents `26–40` have not been run against the live URL.
 
+The 40% figure is the **27 Dec baseline**, before the latest fixes. The evaluation runner now completes restaurant selections for the seven cases that lacked `confirm_before_order`; this preserves the customer's required restaurant choice. Genie now labels allergy-safe alternatives and reports absent named restaurants and unavailable chicken biryani explicitly. Cases `05` and `15` remain incompatible with the supplied profile/catalogue, so the app does not bypass the budget or invent a dish. A new live score has not yet been measured.
+
 Run the contract suite and frontend build with:
 
 ```bash

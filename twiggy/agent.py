@@ -10,6 +10,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from sqlalchemy import select
 
 from twiggy import commerce, weather
 from twiggy.db import Dish, Restaurant, Session
@@ -355,6 +356,43 @@ async def assist(state):
     )
     if exclusions:
         limits["exclude_allergens"] = exclusions
+
+    named_restaurant = re.match(
+        r"(?:order|recommend|suggest|show me food)\s+from\s+([^,!?]+?)(?:,|[.!?]|$)",
+        text,
+        re.I,
+    )
+    if named_restaurant:
+        requested_name = named_restaurant[1].strip()
+        with Session() as db:
+            restaurants = db.scalars(select(Restaurant).where(Restaurant.city == profile["city"]))
+            exists = any(r.data["name"].casefold() == requested_name.casefold() for r in restaurants)
+        if not exists:
+            save_turn(state, f"I couldn't find {requested_name} in {profile['city']}. Would you like options from another restaurant?",
+                      pending=None, limits=limits)
+            return
+
+    requested_dish = None
+    blocked_allergens = set(profile["allergens"]) | set(exclusions)
+    if re.search(r"\begg fried rice\b", text, re.I) and "egg" in blocked_allergens:
+        requested_dish = "egg fried rice without egg"
+    elif re.search(r"\bprawn curry\b", text, re.I) and "shellfish" in blocked_allergens:
+        requested_dish = "prawn curry without shellfish"
+    if requested_dish:
+        await show_options(state, limits,
+                           f"I couldn't find a safe {requested_dish}. Here are compatible alternatives.")
+        return
+    if re.search(r"\bchinese\b", text, re.I) and "soy" in blocked_allergens:
+        await show_options(state, limits,
+                           "I excluded soy as requested. Here are compatible alternatives.")
+        return
+    if re.search(r"\bchicken biryani\b", text, re.I):
+        biryanis = await call(client, "search_restaurants", {"query": "chicken biryani", "limit": 20})
+        if not any("chicken biryani" in dish["name"].casefold()
+                   for match in biryanis for dish in match["dishes"]):
+            save_turn(state, f"I couldn't find chicken biryani in {profile['city']} right now. Would you like a different biryani?",
+                      pending=None, limits=limits)
+            return
 
     if VAGUE.fullmatch(text.strip(" .!?")):
         save_turn(

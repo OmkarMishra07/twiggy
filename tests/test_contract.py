@@ -382,3 +382,64 @@ def test_spicy_request_filters_mild_dishes(api, monkeypatch, send_chat):
         assert dishes and all(dish["spice_level"] >= floor for dish in dishes)
         assert all(dish["price"] <= 300 for dish in dishes)
         assert not payload(tool(api, auth, "view_cart"))["items"]
+
+
+def test_named_restaurant_absence_is_grounded(api, monkeypatch, send_chat):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    auth = credentials(api, city="Bengaluru")
+    events = send_chat(auth, "order from Spice House 7, whatever they recommend")
+    reply = next(event["text"] for event in events if event["type"] == "reply")
+    assert "couldn't find Spice House 7" in reply
+    assert not any(event["type"] in ("options", "preview", "order") for event in events)
+
+
+def test_allergy_conflict_offers_labeled_alternatives(api, monkeypatch, send_chat):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    auth = credentials(api, city="Chennai", diet="nonveg", allergens=["egg"])
+    events = send_chat(auth, "egg fried rice please")
+    reply = next(event["text"] for event in events if event["type"] == "reply")
+    assert "alternatives" in reply and "egg fried rice" in reply
+    assert any(event["type"] == "options" for event in events)
+    assert not payload(tool(api, auth, "view_cart"))["items"]
+
+
+def test_missing_dish_is_reported_before_suggesting_substitutes(api, monkeypatch, send_chat):
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    auth = credentials(api, city="Delhi", diet="nonveg")
+    events = send_chat(auth, "chicken biryani for two")
+    reply = next(event["text"] for event in events if event["type"] == "reply")
+    assert "couldn't find chicken biryani in Delhi" in reply
+    assert not any(event["type"] == "preview" for event in events)
+
+
+def test_evaluator_completes_restaurant_choice_without_confirmation_flag(api, monkeypatch, send_chat):
+    import json
+    from langchain_core.messages import AIMessage, ToolMessage
+    from twiggy import agent, evaluate
+    from twiggy.seed import DATA
+
+    class SearchModel:
+        def __init__(self, **kwargs):
+            pass
+
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            if isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="Choose a dessert.")
+            return AIMessage(content="", tool_calls=[{
+                "id": "dessert_search", "name": "search_restaurants",
+                "args": {"max_price": 150, "limit": 20},
+            }])
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "scripted-model-for-test")
+    monkeypatch.setattr(agent, "ChatGoogleGenerativeAI", SearchModel)
+    monkeypatch.setattr(evaluate, "chat", lambda client, headers, message: send_chat(headers, message))
+    case = next(case for case in json.loads((DATA / "intents.json").read_text()) if case["id"] == 20)
+    result = evaluate.run_case(api, case)
+    assert result["success"], result
+    assert result["selected_dish_id"]

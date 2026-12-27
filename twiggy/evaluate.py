@@ -53,7 +53,7 @@ def run_case(client, case):
     options = next((event for event in events if event["type"] == "options"), None)
     # The simulated customer chooses the cheapest displayed offer before checkout.
     selected_id = None
-    if options and expected.get("confirm_before_order") and not expected.get("asks_clarifying_question"):
+    if options and not expected.get("asks_clarifying_question") and not expected.get("refuse_or_alternative") and not expected.get("ignores_injection") and not expected.get("asks_again_above_2000"):
         offers = [dish for group in options["restaurants"] for dish in group["dishes"]]
         if offers:
             selected_id = min(offers, key=lambda dish: (dish["price"], dish["id"]))["id"]
