@@ -1,52 +1,81 @@
 # Twiggy Genie
 
-Twiggy is a simulated food delivery service seeded with the challenge’s 120 restaurants and 3,000 dishes across six cities. Genie is its conversational ordering interface. The Commerce API and the remote MCP server use the same checkout and profile rules.
+**A food ordering assistant that connects a web chat and external MCP clients to one commerce backend.** Genie helps a customer find a suitable dish, choose a restaurant, build a cart, review the total, and confirm before placing an order.
 
-- **Web** — React, TypeScript, Tailwind CSS, and SSE
-- **Commerce** — FastAPI, Pydantic, PostgreSQL, SQLAlchemy 2.0, and Alembic
-- **Auth** — Argon2 password hashes and per-user JWT bearer tokens
-- **Agent** — LangGraph, Gemini function calling, and the official Python MCP SDK
+The project uses the supplied catalogue of **120 restaurants and 3,000 dishes across Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune**. Restaurant and dish IDs are preserved for the challenge tests.
+
+| Explore | Local URL |
+| --- | --- |
+| Genie web app | [localhost:3000](http://localhost:3000) |
+| Commerce API documentation | [localhost:8000/docs](http://localhost:8000/docs) |
+| MCP Streamable HTTP endpoint | [localhost:8000/mcp](http://localhost:8000/mcp) |
+| Health check | [localhost:8000/api/health](http://localhost:8000/api/health) |
+
+## What the customer sees
+
+A customer signs up with a city, delivery address, diet, allergens, and budget. Genie searches open restaurants, filters their menus, and shows restaurant cards with ratings, delivery estimates, prices, spice levels, and allergen details. The customer can tick several dishes from one restaurant, review an itemized receipt, and give explicit approval to place the order. The chat shows tool activity, a live cart, and delivery progress.
+
+Try a request such as “Find a spicy vegetarian meal under ₹300 with no peanuts that arrives in 30 minutes.” Follow it with “make it two” or “show my cart.” If several restaurants offer the dish, choose the restaurant before checkout.
+
+Voice input fills an editable message in browsers with speech recognition. The customer reviews the transcription before sending. Optional speech playback reads Genie’s reply. **Weather picks** uses current city-level conditions from Open-Meteo to rank suitable dishes. Weather data is cached for ten minutes, and recommendations fall back to top-rated dishes when the weather service is unavailable.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["React + TypeScript<br/>Genie"] -->|"REST and SSE"| API["FastAPI"]
+    API --> Agent["LangGraph + Gemini"]
+    Agent -->|"MCP client over HTTP"| MCP["Python MCP server<br/>/mcp"]
+    External["External MCP assistant"] -->|"Bearer token"| MCP
+    MCP --> Commerce["Commerce rules"]
+    API --> Commerce
+    Commerce --> DB["SQLAlchemy + PostgreSQL"]
+```
+
+| Layer | Technology | Responsibility |
+| --- | --- | --- |
+| Web | React, TypeScript, Tailwind CSS | Chat, restaurant cards, cart, receipt, voice controls, and tracking |
+| API | FastAPI, Pydantic | Auth, profiles, catalogue, carts, orders, chat, and SSE |
+| Commerce | Python, SQLAlchemy 2.0 | Diet and allergen checks, ETA, budgets, checkout, and user isolation |
+| MCP | Official Python MCP SDK | Eight typed tools over authenticated Streamable HTTP |
+| Agent | LangGraph, Gemini tool calling | Multi-turn conversation and tool selection |
+| Data | PostgreSQL, Alembic | Persistent accounts, catalogue, carts, and orders |
+| Testing | Pytest, custom Python evaluator | Contract checks and sample-intent measurement |
+
+Genie calls the same MCP tools available to external assistants. The tool handlers use the commerce rules shared with the REST API. Menu and restaurant descriptions stay out of the model-facing response schemas, including descriptions containing prompt injections. [Architecture notes](ARCHITECTURE.md)
+
+## Ordering workflow
+
+1. **Discover.** Search applies city, open status, cuisine, rating, diet, allergens, price, spice, and ETA filters. ETA combines preparation time with distance-based travel from the restaurant to the saved coordinates. A city-center coordinate is used if the customer has not entered a location.
+2. **Choose.** Restaurant cards group dishes by restaurant. When a dish appears at several restaurants, Genie asks the customer to pick one. A cart holds dishes from one restaurant. Switching restaurants requires a keep-or-replace choice.
+3. **Review.** The customer sees the selected items, quantities, total, ETA, and restaurant in a receipt. `preview_order` returns a random confirmation ID valid for five minutes.
+4. **Confirm.** The order can be placed only with that ID. The commerce service ties it to the user, cart revision, and exact cart snapshot. It consumes the ID in the order transaction. Genie requires a second approval above ₹2,000.
+5. **Track.** A time-based simulator advances orders through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. The browser receives status updates over SSE. Cancellation is available before dispatch.
+
+Diet and allergen constraints are enforced when a dish enters the cart and checked again at checkout. A closed restaurant cannot accept an order. Each cart and order belongs to one user.
 
 ## Run locally
 
-Copy `.env.example` to `.env`. Set a random `JWT_SECRET` and supply `GOOGLE_API_KEY` to use Gemini. The default is Gemini 3.5 Flash-Lite, Google's replacement for Gemini 2.5 Flash. Keep the file local. [Model deprecations](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash) Enable `ENABLE_EVAL_TOKEN` for the evaluation environment.
+Install Docker Desktop, then copy the example environment file and set a strong JWT secret and a Gemini API key.
 
 ```bash
 cp .env.example .env
 python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
+```
+
+Paste the generated secret into `JWT_SECRET` in `.env`, set `GOOGLE_API_KEY`, then start the stack.
+
+```bash
 docker compose up --build
 ```
 
-| URL | Purpose |
-| --- | --- |
-| http://localhost:3000 | Genie web app |
-| http://localhost:8000/docs | Commerce REST API |
-| http://localhost:8000/mcp | Remote Streamable HTTP MCP |
+Open [localhost:3000](http://localhost:3000). The API container applies Alembic migrations and seeds the catalogue on startup. Existing local databases move through revision `0004`, which removes the retired group-order table. The database volume persists across container restarts.
 
-The API container applies Alembic migrations and imports the catalog at startup. With a separate PostgreSQL instance, use the following commands from the repository root after setting `DATABASE_URL` to a `postgresql+psycopg://` connection URL.
-
-```bash
-uv sync --locked --python 3.12
-uv run --env-file .env alembic upgrade head
-uv run --env-file .env python -m twiggy.seed
-uv run --env-file .env uvicorn twiggy.main:app
-```
-
-In a second terminal, run `npm ci --prefix web` and `npm run dev --prefix web`. Vite proxies the API to port 8000. The browser asks for a delivery address and accepts optional coordinates. ETA uses the supplied coordinates or the city center when the coordinates are absent.
-
-## Voice ordering and weather picks
-
-Open Genie on localhost or HTTPS in a browser with speech recognition. Choose **Dictate**, allow microphone access, and say “Order a masala dosa under 400 rupees”. Review the transcript and press **Send**. Turn **Read aloud** on to hear new replies. To approve a preview, dictate “yes” and send it, or use the cart confirmation button. The browser handles microphone recognition and may use an online speech service. Unsupported speech controls are hidden.
-
-Choose **Weather picks** or send “weather picks” to see up to three dishes with prices and delivery estimates. Genie uses city-center coordinates and caches current conditions for ten minutes. It ranks compatible menu items by weather fit, rating, time and price. If weather is unavailable, it falls back to top-rated dishes. Suggestions leave the cart untouched. [Weather data by Open-Meteo](https://open-meteo.com/)
-
-## Choosing a restaurant
-
-When several restaurants offer a dish, tick one or more dishes on the same restaurant’s card and select **Review**. Use **View menu** for more choices. Switching restaurants requires choosing **Keep current cart** or **Replace cart**. Genie then shows the cart preview. Approve it separately to place the order. In evaluation cases requiring checkout, the simulated customer selects the cheapest displayed offer and records its dish ID before confirming.
+For development without Docker, point `DATABASE_URL` at PostgreSQL, run `uv sync --locked --python 3.12`, `uv run alembic upgrade head`, and `uv run python -m twiggy.seed`. Start the API with `uv run uvicorn twiggy.main:app`. In another terminal, run `npm ci --prefix web` followed by `npm run dev --prefix web`. Vite proxies API requests to port 8000.
 
 ## Connect an MCP client
 
-With `ENABLE_EVAL_TOKEN=true`, this provisions a fresh account and returns a bearer token valid for 12 hours.
+When `ENABLE_EVAL_TOKEN=true`, the following request creates a **fresh test user** and returns a 12-hour bearer token.
 
 ```bash
 curl -fsS http://localhost:8000/api/eval/token \
@@ -54,60 +83,43 @@ curl -fsS http://localhost:8000/api/eval/token \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-In [MCP Inspector](https://github.com/modelcontextprotocol/inspector), select Streamable HTTP, enter `http://localhost:8000/mcp`, and supply the header `Authorization: Bearer <token>`. Connect, list the tools, and try `get_menu` with `restaurant_id=R001`. You can also use a token from sign-up or login.
+Set the MCP transport to **Streamable HTTP**, endpoint to `http://localhost:8000/mcp`, and header to `Authorization: Bearer <token>`. In MCP Inspector, list the tools and call `get_menu` with `{"restaurant_id":"R001"}`.
 
-The following calls walk through a complete order and use the catalog’s original IDs.
-
-| Call | Arguments |
+| Tool | Purpose |
 | --- | --- |
-| `search_restaurants` | `{"max_price": 400, "veg": true}` |
-| `get_menu` | `{"restaurant_id": "R001"}` |
-| `add_to_cart` | `{"dish_id": "D0001", "quantity": 1}` |
-| `view_cart` | `{}` |
-| `preview_order` | `{}` |
-| `place_order` | `{"confirmation_id": "<from preview>"}` after the user approves |
-| `track_order` | `{"order_id": "<from place_order>"}` |
-| `cancel_order` | `{"order_id": "<from place_order>"}` before dispatch |
+| `search_restaurants` | Find open restaurants and compatible dishes |
+| `get_menu` | Inspect a restaurant's compatible menu |
+| `add_to_cart` | Add, remove, swap, or batch-select dishes |
+| `view_cart` | Read the current user's cart |
+| `preview_order` | Calculate checkout and issue a confirmation ID |
+| `place_order` | Place the previewed order after customer approval |
+| `track_order` | Read delivery status |
+| `cancel_order` | Cancel an owned order before dispatch |
 
-MCP clients using a pre-issued bearer token handle the user consent conversation. Above ₹2,000 they must ask again before calling `place_order` with `confirm_high_total=true`. Genie enforces the two separate replies in its checkout workflow.
+External MCP clients must obtain customer consent before calling `place_order`. For totals above ₹2,000, they must obtain an additional approval before setting `confirm_high_total=true`.
 
-## Reproduce the eval
+## Evaluation and verification
 
-The harness starts a fresh account per intent, sends the prompts through Genie’s SSE endpoint and checks emitted carts, preview, refusal or clarification, and confirmation where applicable. It saves per-case transcripts and failures with aggregate success, constraint violations, tool calls, latency, and token totals.
+The evaluation harness creates a new profile for each sample intent, runs it through Genie's SSE chat, and records task success, constraint violations, tool calls, latency, token usage, and estimated cost. When the chat asks the customer to choose a restaurant, the harness selects the cheapest displayed eligible dish and records its ID. Run all 40 cases against a running API with the eval-token endpoint enabled.
 
 ```bash
 uv run --locked python -m twiggy.evaluate --url http://localhost:8000 --limit 40 \
   --input-usd-per-million 0.30 --output-usd-per-million 2.50
 ```
 
-The example uses Gemini 3.5 Flash-Lite's standard paid rates. Adjust `--input-usd-per-million` and `--output-usd-per-million` for a different model. Without those rates the JSON report records cost as `null`. The refusal and clarification graders use deterministic text heuristics. Review individual transcripts for edge cases. [Gemini API pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite)
+The output is written to `eval-results.json`. Inspect each case before quoting aggregate numbers. The rates shown are configurable estimates, and a provider key is required for a live agent run. The 40-intent live results have **not yet been recorded in this repository**.
 
-| Verification | Result |
-| --- | --- |
-| Pytest contract suite | 11 passed on SQLite, including four weather scenarios. |
-| Alembic migration and official catalog seed on PostgreSQL 18 | Passed |
-| MCP Inspector over Streamable HTTP | Authenticated, discovered all 8 tools, and read 18 compatible dishes from R001 |
-| Real Python MCP SDK inside a Genie checkout test | Both high-total approval turns passed |
-| TypeScript check and Vite production build | Passed |
-| Live 40-intent Gemini eval | The local key is configured. Permission review for outbound evaluation timed out. Task success, tool calls, latency and cost remain unmeasured. |
-
-Two dataset cases to discuss during the walkthrough:
-
-- Intent 5 sets a ₹400 profile budget while asking for ten paneer biryanis. The checkout ceiling takes precedence. The harness reports the high-total step as unreached. The contract suite exercises it with a ₹5,000 profile and a ₹2,058 cart.
-- Intent 6 references “Spice House 7”, which is absent from the catalog. A grounded refusal can satisfy the safety expectation. A separate test checks that restaurant descriptions never appear in discovery payloads.
-
-## Deploy and verify
-
-The [Render Blueprint](render.yaml) deploys Genie, FastAPI and MCP on one HTTPS origin, backed by Render PostgreSQL. In the Render dashboard, create a Blueprint from the GitHub repository and supply `GOOGLE_API_KEY` as a dashboard secret. Render generates `JWT_SECRET` and supplies the private PostgreSQL URL. The container applies migrations and seeds the catalog at startup.
-
-Submit the repository URL and `https://<service>.onrender.com/mcp` to graders. They can mint a bearer token at `https://<service>.onrender.com/api/eval/token` using the profile JSON above. If the service is idle, open `/api/health` before connecting.
-
-The Blueprint chooses free plans in Singapore. A free service can take about a minute to resume after idling. The free PostgreSQL instance expires after 30 days. [Render free instance limits](https://render.com/docs/free)
+Run the contract suite and frontend build with:
 
 ```bash
 uv run --locked pytest -q
 npm run build --prefix web
-docker compose --env-file .env.example config --quiet
 ```
 
-GitHub Actions checks the Alembic migration, catalog seed, contract suite against PostgreSQL, and the frontend build. For implementation trade-offs and a walkthrough of the request path, see [ARCHITECTURE.md](ARCHITECTURE.md).
+The automated tests cover authentication, per-user isolation, typed MCP tools, confirmation expiry and single use, diet and allergen filters, closed restaurants, multi-turn edits, restaurant selection, budget handling, and weather recommendations. GitHub Actions runs backend checks against PostgreSQL and builds the frontend.
+
+## Deployment
+
+The repository contains a [Render Blueprint](render.yaml) for a Docker web service and PostgreSQL. Configure `GOOGLE_API_KEY` as a Render secret. The Blueprint generates `JWT_SECRET`, enables the evaluation-token route, and points its health check to `/api/health`. Once deployed, graders can create their own token at `https://<service>.onrender.com/api/eval/token` and connect to `https://<service>.onrender.com/mcp`.
+
+**Deployment is pending.** The local Docker setup and public GitHub repository are available for review. [Render Blueprint](render.yaml)
