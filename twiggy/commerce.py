@@ -1,5 +1,6 @@
 import math
 import os
+import re
 import time
 from secrets import compare_digest, token_urlsafe
 
@@ -42,6 +43,10 @@ def dish_view(dish, restaurant, profile):
     return DishView(**dish, eta_minutes=dish["prep_minutes"] + travel)
 
 
+def normalize_dish_query(text):
+    return re.sub(r"\b(?:briyani|biriyani|biryanis)\b", "biryani", text.casefold()).strip()
+
+
 def search(user_id, *, query="", cuisine="", max_price=None, min_rating=0,
            max_eta_minutes=None, veg=None, min_spice=1, max_spice=5, limit=8, exclude_allergens=()):
     with Session() as db:
@@ -50,11 +55,12 @@ def search(user_id, *, query="", cuisine="", max_price=None, min_rating=0,
         matches = {}
         excluded = set(map(allergen, exclude_allergens))
         price_limit = min(profile.budget, max_price) if max_price is not None else profile.budget
+        dish_query = normalize_dish_query(query)
         for dish, restaurant in pairs:
             r, d = restaurant.data, dish.data
             if not r["is_open"] or r["rating"] < min_rating or cuisine.lower() not in r["cuisine"].lower():
                 continue
-            if query.lower() not in (r["name"] + " " + d["name"]).lower():
+            if dish_query not in normalize_dish_query(d["name"]):
                 continue
             if d["price"] > price_limit or not compatible(d, profile) or excluded.intersection(d["allergens"]):
                 continue

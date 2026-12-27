@@ -79,8 +79,7 @@ def search_restaurants(
     limit: Annotated[int, Field(ge=1, le=20)] = 8,
     exclude_allergens: Allergens | None = None,
 ) -> list[commerce.Match]:
-    """Find open restaurants with matching dishes in your city. Query matches a dish or restaurant name
-    for user using query"""
+    """Find open restaurants with matching dishes in your city. Query matches dish names. Use get_menu to browse a specific restaurant."""
     return commerce.search(
         user_id(),
         query=query,

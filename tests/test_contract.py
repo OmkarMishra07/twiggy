@@ -408,11 +408,24 @@ def test_allergy_conflict_offers_labeled_alternatives(api, monkeypatch, send_cha
 def test_missing_dish_is_reported_before_suggesting_substitutes(api, monkeypatch, send_chat):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    auth = credentials(api, city="Delhi", diet="nonveg")
+    auth = credentials(api, city="Delhi", diet="veg")
     events = send_chat(auth, "chicken biryani for two")
     reply = next(event["text"] for event in events if event["type"] == "reply")
     assert "couldn't find chicken biryani in Delhi" in reply
+    assert "compatible alternatives" in reply
     assert not any(event["type"] == "preview" for event in events)
+
+
+def test_briyani_search_returns_only_matching_dishes_and_preserves_quantity(api, send_chat):
+    auth = credentials(api, city="Delhi", diet="nonveg")
+    events = send_chat(auth, "chicken briyani for two")
+    options = next(event for event in events if event["type"] == "options")
+    dishes = [dish for restaurant in options["restaurants"] for dish in restaurant["dishes"]]
+    assert dishes and all("chicken biryani" in dish["name"].lower() for dish in dishes)
+    events = send_chat(auth, "Choose " + dishes[0]["id"])
+    preview = next(event["cart"] for event in events if event["type"] == "preview")
+    assert preview["items"][0]["quantity"] == 2
+
 
 
 def test_evaluator_completes_restaurant_choice_without_confirmation_flag(api, monkeypatch, send_chat):

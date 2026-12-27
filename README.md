@@ -2,7 +2,7 @@
 
 **A food ordering assistant that connects a web chat and external MCP clients to one commerce backend.** Genie helps a customer find a suitable dish, choose a restaurant, build a cart, review the total, and confirm before placing an order.
 
-The project uses the supplied catalogue of **120 restaurants and 3,000 dishes across Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune**. Restaurant and dish IDs are preserved for the challenge tests.
+The project uses the supplied catalogue of **120 restaurants and 3,000 dishes across Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune**. Restaurant and dish IDs are preserved for the challenge tests. Twiggy adds 15 synthetic dishes per restaurant across several cuisines, for 4,800 dishes in total. Startup seeding adds missing demo dishes to existing databases. The live evaluation below predates this menu expansion.
 
 | Explore | Local URL |
 | --- | --- |
