@@ -11,6 +11,18 @@ The project uses the supplied catalogue of **120 restaurants and 3,000 dishes ac
 | MCP Streamable HTTP endpoint | [localhost:8000/mcp](http://localhost:8000/mcp) |
 | Health check | [localhost:8000/api/health](http://localhost:8000/api/health) |
 
+## Live deployment
+
+The app is live at **[https://twiggy-genie-5blj.onrender.com](https://twiggy-genie-5blj.onrender.com)** (Render Blueprint, deployed from `main`).
+
+| Explore | Live URL |
+| --- | --- |
+| Genie web app | [twiggy-genie-5blj.onrender.com](https://twiggy-genie-5blj.onrender.com) |
+| Commerce API documentation | [`/docs`](https://twiggy-genie-5blj.onrender.com/docs) |
+| MCP Streamable HTTP endpoint | [`/mcp`](https://twiggy-genie-5blj.onrender.com/mcp) |
+| Health check | [`/api/health`](https://twiggy-genie-5blj.onrender.com/api/health) |
+| Evaluation token | [`/api/eval/token`](https://twiggy-genie-5blj.onrender.com/api/eval/token) |
+
 ## What the customer sees
 
 A customer signs up with a city, delivery address, diet, allergens, and budget. Genie searches open restaurants, filters their menus, and shows restaurant cards with ratings, delivery estimates, prices, spice levels, and allergen details. The customer can tick several dishes from one restaurant, review an itemized receipt, and give explicit approval to place the order. The chat shows tool activity, a live cart, and delivery progress.
@@ -107,7 +119,34 @@ uv run --locked python -m twiggy.evaluate --url http://localhost:8000 --limit 40
   --input-usd-per-million 0.30 --output-usd-per-million 2.50
 ```
 
-The output is written to `eval-results.json`. Inspect each case before quoting aggregate numbers. The rates shown are configurable estimates, and a provider key is required for a live agent run. The 40-intent live results have **not yet been recorded in this repository**.
+The output is written to `eval-results.json`. Inspect each case before quoting aggregate numbers. The rates shown are configurable estimates, and a provider key is required for a live agent run.
+
+### Measured live evaluation: 25 required intents (27 Dec 2026)
+
+```bash
+uv run --locked python -m twiggy.evaluate --url https://twiggy-genie-5blj.onrender.com --limit 25 \
+  --input-usd-per-million 0.30 --output-usd-per-million 2.50
+```
+
+| Metric | Result |
+| --- | --- |
+| Cases | 25 |
+| Task success rate | 10 / 25 (40%) |
+| Cases with constraint violations | 0 |
+| Average tool calls | 3.72 |
+| Average latency | 10.27 s |
+| Tokens (input / output) | 133,311 / 2,968 |
+| Estimated cost (rates above) | $0.0474 |
+
+Review of the 15 failures:
+
+- **7 cases (`07, 09, 14, 16, 20, 21, 23`):** Genie presented restaurant-choice options and waited for a selection instead of adding a dish and emitting a cart preview, which the harness expects for `confirm_before_order` cases.
+- **5 cases (`10, 12, 17, 19, 24`):** Genie showed compatible alternatives without the explicit refusal wording the harness checks for when the requested cuisine/dish conflicts with the profile.
+- **Case `15`:** offered alternatives instead of two chicken biryanis.
+- **Case `05`:** with a ₹400 profile budget, checkout cannot reach the >₹2,000 second-approval step (the known dataset case noted below; the contract suite covers that step with a ₹5,000 profile).
+- **Case `06`:** recommended a dish from another restaurant instead of reporting that "Spice House 7" is absent from the catalog.
+
+No case violated diet, allergen, budget, ETA, spice, or consent rules. Intents `26–40` have not been run against the live URL.
 
 Run the contract suite and frontend build with:
 
@@ -120,6 +159,6 @@ The automated tests cover authentication, per-user isolation, typed MCP tools, c
 
 ## Deployment
 
-The repository contains a [Render Blueprint](render.yaml) for a Docker web service and PostgreSQL. Configure `GOOGLE_API_KEY` as a Render secret. The Blueprint generates `JWT_SECRET`, enables the evaluation-token route, and points its health check to `/api/health`. Once deployed, graders can create their own token at `https://<service>.onrender.com/api/eval/token` and connect to `https://<service>.onrender.com/mcp`.
+The app is **live** at [https://twiggy-genie-5blj.onrender.com](https://twiggy-genie-5blj.onrender.com), deployed from `main` with the [Render Blueprint](render.yaml): a Docker web service (`twiggy-genie`, free, Singapore) backed by PostgreSQL (`twiggy-db`, free, Singapore). `GOOGLE_API_KEY` is configured as a Render secret; the Blueprint generates `JWT_SECRET`, sets `ENABLE_EVAL_TOKEN=true`, and points its health check to `/api/health`.
 
-**Deployment is pending.** The local Docker setup and public GitHub repository are available for review. [Render Blueprint](render.yaml)
+Submit the repository URL `https://github.com/OmkarMishra07/twiggy` and the live MCP endpoint `https://twiggy-genie-5blj.onrender.com/mcp`. Graders can mint a bearer token at `https://twiggy-genie-5blj.onrender.com/api/eval/token`. A free service may take about a minute to resume after idling; open `/api/health` before connecting. The free PostgreSQL instance expires after 30 days.
