@@ -236,7 +236,15 @@ def test_genie_grounded_multi_turn_edit(api, monkeypatch, send_chat):
     monkeypatch.setattr(agent, "ChatGoogleGenerativeAI", ScriptedModel)
     auth = credentials(api, budget=1000)
     first = send_chat(auth, "Order Mysore Masala Dosa in under 30 minutes")
-    initial = next(event["cart"] for event in first if event["type"] == "preview")
+    groups = next(event["restaurants"] for event in first if event["type"] == "options")
+    assert len(groups) > 1
+    assert len({group["id"] for group in groups}) == len(groups)
+    assert not any(event["type"] in ("cart", "preview", "order") for event in first)
+    assert not any(event["type"] == "order" for event in send_chat(auth, "yes"))
+    assert not payload(tool(api, auth, "view_cart"))["items"]
+    selected = send_chat(auth, "Choose D0001")
+    initial = next(event["cart"] for event in selected if event["type"] == "preview")
+    assert initial["items"][0]["restaurant_name"] == "Chaat Hub 1"
     assert initial["total"] == 343
     second = send_chat(auth, "make it two")
     updated = next(event["cart"] for event in second if event["type"] == "preview")
@@ -263,3 +271,81 @@ def test_weather_picks(api, send_chat, monkeypatch, temperature, rain, expected)
     assert expected in answer and "₹" in answer
     assert any(event["type"] == "weather_source" for event in events) == (temperature is not None)
     assert payload(tool(api, auth, "view_cart"))["items"] == []
+
+
+def test_yes_after_discovery_offer_shows_options(api, send_chat):
+    from twiggy.auth import verify
+
+    auth = credentials(api, budget=300)
+    user_id = verify(auth["Authorization"].split()[1])
+    offer = "Would you like me to find something to order?"
+    with Session.begin() as db:
+        user = commerce.account(db, user_id, lock=True)
+        user.chat = {"history": [["hello", offer]], "pending": None, "limits": {"max_total": 250}}
+
+    events = send_chat(auth, "Yes!")
+    reply = next(event["text"] for event in events if event["type"] == "reply")
+    assert offer not in reply and "₹" in reply
+    assert any(event.get("name") == "search_restaurants" for event in events)
+    assert not any(event["type"] in ("order", "preview") for event in events)
+    assert payload(tool(api, auth, "view_cart"))["items"] == []
+
+
+def test_tick_chooses_alternative_restaurant_and_cannot_replay(api, send_chat):
+    auth = credentials(api, budget=1000)
+    events = send_chat(auth, "yes")
+    groups = next(event["restaurants"] for event in events if event["type"] == "options")
+    selected = groups[-1]
+    dish = selected["dishes"][0]
+    message = "Choose " + dish["id"]
+    preview = next(event["cart"] for event in send_chat(auth, message) if event["type"] == "preview")
+    assert preview["items"][0]["restaurant_name"] == selected["name"]
+    assert preview["items"][0]["id"] == dish["id"]
+    assert not any(event["type"] == "order" for event in send_chat(auth, message))
+    assert payload(tool(api, auth, "view_cart"))["items"][0]["quantity"] == 1
+
+
+def test_chaat_hub_combo_price(api):
+    auth = credentials(api)
+    menu = payload(tool(api, auth, "get_menu", restaurant_id="R001"))
+    prices = {item["id"]: item["price"] for item in menu["dishes"]}
+    assert prices["D0008"] == 286
+    assert prices["D0020"] == prices["D0018"] == 343
+    matches = api.get("/api/restaurants?query=Masala%20Dosa&max_price=300", headers=auth).json()
+    ids = {item["id"] for match in matches for item in match["dishes"]}
+    assert "D0008" in ids and "D0020" not in ids
+    assert payload(tool(api, auth, "add_to_cart", dish_id="D0020"))["total"] == 343
+    assert payload(tool(api, auth, "preview_order"))["total"] == 343
+
+
+def test_multiple_dishes_and_restaurant_switch(api, send_chat):
+    auth = credentials(api, budget=1500)
+    send_chat(auth, "Menu R001")
+    events = send_chat(auth, "Choose D0001,D0008")
+    preview = next(event["cart"] for event in events if event["type"] == "preview")
+    assert preview["total"] == 629
+    assert len(preview["items"]) == 2
+    other = next(group for group in api.get("/api/restaurants", headers=auth).json()
+                 if group["id"] != "R001")
+    choice = "Choose " + other["dishes"][0]["id"]
+    for action in ("Keep current cart", "Replace cart"):
+        send_chat(auth, "Menu " + other["id"])
+        prompt = send_chat(auth, choice)
+        assert any(event["type"] == "switch_cart" for event in prompt)
+        assert payload(tool(api, auth, "view_cart"))["total"] == 629
+        result = send_chat(auth, action)
+        assert not any(event["type"] == "order" for event in result)
+        if action == "Keep current cart":
+            assert payload(tool(api, auth, "view_cart"))["total"] == 629
+        else:
+            new_cart = next(event["cart"] for event in result if event["type"] == "preview")
+            assert [line["id"] for line in new_cart["items"]] == [other["dishes"][0]["id"]]
+
+
+def test_batch_over_budget_is_atomic(api, send_chat):
+    auth = credentials(api, budget=500)
+    send_chat(auth, "Menu R001")
+    events = send_chat(auth, "Choose D0001,D0008")
+    assert any("budget" in event.get("text", "") for event in events)
+    assert not payload(tool(api, auth, "view_cart"))["items"]
+    assert any(event["type"] == "preview" for event in send_chat(auth, "Choose D0008"))

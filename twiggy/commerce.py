@@ -96,7 +96,7 @@ def cart_snapshot(db, user, cart):
             raise CommerceError("Dish conflicts with your diet or allergens")
         restaurant_ids.add(restaurant.id)
         view = dish_view(dish.data, restaurant.data, profile)
-        lines.append(Line(**view.model_dump(), quantity=quantity))
+        lines.append(Line(**view.model_dump(), quantity=quantity, restaurant_name=restaurant.data["name"]))
     if len(restaurant_ids) > 1:
         raise CommerceError("Order items must come from one restaurant")
     return Cart(items=lines, total=sum(line.price * line.quantity for line in lines),
@@ -110,14 +110,20 @@ def view_cart(user_id):
 
 
 def edit_cart(user_id, dish_id, quantity, *, replace=False, remove_dish_id=None, max_total=None,
-              max_eta_minutes=None, exclude_allergens=()):
+              max_eta_minutes=None, exclude_allergens=(), additional_dish_ids=(), expected_revision=None):
     with Session.begin() as db:
         user = account(db, user_id, lock=True)
+        if expected_revision is not None and user.revision != expected_revision:
+            raise CommerceError("Your cart changed. Please review it again.")
+        ids = [dish_id, *additional_dish_ids]
+        if len(ids) != len(set(ids)) or (additional_dish_ids and quantity == 0):
+            raise CommerceError("Select each dish once with a positive quantity.")
         cart = {} if replace else dict(user.cart)
         if remove_dish_id:
             cart.pop(remove_dish_id, None)
         if quantity > 0:
-            cart[dish_id] = cart.get(dish_id, 0) + quantity
+            for item_id in ids:
+                cart[item_id] = cart.get(item_id, 0) + quantity
         else:
             cart.pop(dish_id, None)
         if any(not 1 <= count <= 50 for count in cart.values()):

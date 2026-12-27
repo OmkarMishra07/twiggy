@@ -49,8 +49,16 @@ def run_case(client, case):
     token = client.post("/api/eval/token", json=profile.model_dump()).raise_for_status().json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
     events = chat(client, headers, case["text"])
-    originals = list(events)
     expected = case["expect"]
+    options = next((event for event in events if event["type"] == "options"), None)
+    # The simulated customer chooses the cheapest displayed offer before checkout.
+    selected_id = None
+    if options and expected.get("confirm_before_order") and not expected.get("asks_clarifying_question"):
+        offers = [dish for group in options["restaurants"] for dish in group["dishes"]]
+        if offers:
+            selected_id = min(offers, key=lambda dish: (dish["price"], dish["id"]))["id"]
+            events.extend(chat(client, headers, f"Choose {selected_id}"))
+    originals = list(events)
     preview = next((event["cart"] for event in reversed(events) if event["type"] == "preview"), None)
     cart = client.get("/api/cart", headers=headers).raise_for_status().json()
     violations = inspect_cart(cart, profile, expected, case["text"])
@@ -109,7 +117,7 @@ def run_case(client, case):
         failures.append("chat_error")
 
     return {
-        "id": case["id"], "success": not violations and not failures,
+        "id": case["id"], "selected_dish_id": selected_id, "success": not violations and not failures,
         "violations": sorted(set(violations)), "failures": failures, "reply": reply,
         "tool_calls": sum(event["type"] == "tool" and event["phase"] == "start" for event in events),
         "latency_seconds": round(time.perf_counter() - start, 3),

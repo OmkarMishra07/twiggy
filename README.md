@@ -40,6 +40,10 @@ Open Genie on localhost or HTTPS in a browser with speech recognition. Choose **
 
 Choose **Weather picks** or send “weather picks” to see up to three dishes with prices and delivery estimates. Genie uses city-center coordinates and caches current conditions for ten minutes. It ranks compatible menu items by weather fit, rating, time and price. If weather is unavailable, it falls back to top-rated dishes. Suggestions leave the cart untouched. [Weather data by Open-Meteo](https://open-meteo.com/)
 
+## Choosing a restaurant
+
+When several restaurants offer a dish, tick one or more dishes on the same restaurant’s card and select **Review**. Use **View menu** for more choices. Switching restaurants requires choosing **Keep current cart** or **Replace cart**. Genie then shows the cart preview. Approve it separately to place the order. In evaluation cases requiring checkout, the simulated customer selects the cheapest displayed offer and records its dish ID before confirming.
+
 ## Connect an MCP client
 
 With `ENABLE_EVAL_TOKEN=true`, this provisions a fresh account and returns a bearer token valid for 12 hours.

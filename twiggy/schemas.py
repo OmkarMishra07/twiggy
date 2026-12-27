@@ -87,6 +87,7 @@ class Match(RestaurantView):
 
 
 class Line(DishView):
+    restaurant_name: str = ""
     quantity: int
 
 

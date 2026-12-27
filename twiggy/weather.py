@@ -49,7 +49,7 @@ def preference(city: str, conditions: Conditions | None) -> tuple[str, tuple[str
 
 
 def recommendations(matches, keywords):
-    options = [(dish, match["name"]) for match in matches for dish in match["dishes"]]
+    options = [(dish, match) for match in matches for dish in match["dishes"]]
 
     def rank(option):
         dish, _ = option
@@ -59,7 +59,7 @@ def recommendations(matches, keywords):
     selected = {}
     for dish, restaurant in sorted(options, key=rank):
         base = dish["name"].split(" (")[0]
-        selected.setdefault(base, f"{dish['name']} from {restaurant} · ₹{dish['price']} · {dish['eta_minutes']} min")
+        selected.setdefault(base, {**restaurant, "dishes": [dish]})
         if len(selected) == 3:
             break
     return list(selected.values())
